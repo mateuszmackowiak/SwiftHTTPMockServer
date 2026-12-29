@@ -8,17 +8,37 @@ import NIO
 import os
 
 public final class MockServer: @unchecked Sendable {
+    /// Thread-safe: every property access is guarded by a lock, so parallel tests may read and write it.
     public final class Configuration: @unchecked Sendable {
-        public var basicStubs: [ServerStub]
-        public var logger: Logger
+        private let lock = NSLock()
+        private var _basicStubs: [ServerStub]
+        private var _logger: Logger
+
+        public var basicStubs: [ServerStub] {
+            get { lock.withLock { _basicStubs } }
+            set { lock.withLock { _basicStubs = newValue } }
+        }
+
+        public var logger: Logger {
+            get { lock.withLock { _logger } }
+            set { lock.withLock { _logger = newValue } }
+        }
 
         public init(basicStubs: [ServerStub] = [], logger: Logger) {
-            self.basicStubs = basicStubs
-            self.logger = logger
+            self._basicStubs = basicStubs
+            self._logger = logger
         }
     }
 
-    public nonisolated(unsafe) static var configuration = Configuration(logger: Logger(subsystem: "com.mat.logger", category: "MockServer"))
+    private static let configurationLock = NSLock()
+    // Guarded by `configurationLock`.
+    private nonisolated(unsafe) static var _configuration = Configuration(logger: Logger(subsystem: "com.mat.logger", category: "MockServer"))
+
+    /// Shared configuration applied to servers when they start. Thread-safe.
+    public static var configuration: Configuration {
+        get { configurationLock.withLock { _configuration } }
+        set { configurationLock.withLock { _configuration = newValue } }
+    }
 
     public let host: String
     public private(set) var port: Int
@@ -31,6 +51,10 @@ public final class MockServer: @unchecked Sendable {
     private let stateLock = NSLock()
     private var group: MultiThreadedEventLoopGroup?
     private var channel: Channel?
+    private var inFlight: InFlightRequests?
+
+    /// How long `stop()` waits for in-flight (possibly async) handlers after cancelling them.
+    private static let inFlightShutdownTimeout: TimeInterval = 5
 
     public init(host: String = "127.0.0.1",
                 port: Int = .random(in: 6000...8000),
@@ -42,7 +66,7 @@ public final class MockServer: @unchecked Sendable {
         self.unhandledBlock = unhandledBlock
     }
 
-    private func makeBootstrap(group: MultiThreadedEventLoopGroup) -> ServerBootstrap {
+    private func makeBootstrap(group: MultiThreadedEventLoopGroup, inFlight: InFlightRequests) -> ServerBootstrap {
         let stubs = self.stubs + Self.configuration.basicStubs
         let baseURL = baseURL
         let unhandledBlock = self.unhandledBlock
@@ -55,7 +79,8 @@ public final class MockServer: @unchecked Sendable {
                         HTTPRequestPartDecoder(baseURL: baseURL),
                         StubHandler(stubs: stubs,
                                     logger: { Self.configuration.logger },
-                                    unhandledBlock: unhandledBlock)
+                                    unhandledBlock: unhandledBlock,
+                                    inFlight: inFlight)
                     ])
                 }
             }
@@ -72,15 +97,17 @@ public final class MockServer: @unchecked Sendable {
             precondition(channel == nil, "MockServer already started")
         }
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let inFlight = InFlightRequests()
         var lastError: Error?
         for attempt in 0...Self.bindRetryAttempts {
             Self.configuration.logger.log("Starting server at \(self.baseURL)")
             do {
-                let channel = try makeBootstrap(group: group).bind(host: host, port: port).wait()
+                let channel = try makeBootstrap(group: group, inFlight: inFlight).bind(host: host, port: port).wait()
                 stateLock.withLock {
                     if let actualPort = channel.localAddress?.port { self.port = actualPort }
                     self.group = group
                     self.channel = channel
+                    self.inFlight = inFlight
                 }
                 return
             } catch {
@@ -99,15 +126,17 @@ public final class MockServer: @unchecked Sendable {
             precondition(channel == nil, "MockServer already started")
         }
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let inFlight = InFlightRequests()
         var lastError: Error?
         for attempt in 0...Self.bindRetryAttempts {
             Self.configuration.logger.log("Starting server at \(self.baseURL)")
             do {
-                let channel = try await makeBootstrap(group: group).bind(host: host, port: port).get()
+                let channel = try await makeBootstrap(group: group, inFlight: inFlight).bind(host: host, port: port).get()
                 stateLock.withLock {
                     if let actualPort = channel.localAddress?.port { self.port = actualPort }
                     self.group = group
                     self.channel = channel
+                    self.inFlight = inFlight
                 }
                 return
             } catch {
@@ -122,28 +151,34 @@ public final class MockServer: @unchecked Sendable {
     }
 
     public func stop() throws {
-        let (channel, group): (Channel?, MultiThreadedEventLoopGroup?) = stateLock.withLock {
+        let (channel, group, inFlight) = stateLock.withLock {
             let c = self.channel
             let g = self.group
+            let f = self.inFlight
             self.channel = nil
             self.group = nil
-            return (c, g)
+            self.inFlight = nil
+            return (c, g, f)
         }
         guard let group = group else { return }
         try? channel?.close().wait()
+        inFlight?.cancelAllAndWait(timeout: Self.inFlightShutdownTimeout)
         try group.syncShutdownGracefully()
         Self.configuration.logger.log("Stopped server at \(self.baseURL)")
     }
 
     deinit {
-        let (channel, group): (Channel?, MultiThreadedEventLoopGroup?) = stateLock.withLock {
+        let (channel, group, inFlight) = stateLock.withLock {
             let c = self.channel
             let g = self.group
+            let f = self.inFlight
             self.channel = nil
             self.group = nil
-            return (c, g)
+            self.inFlight = nil
+            return (c, g, f)
         }
         try? channel?.close().wait()
+        inFlight?.cancelAllAndWait(timeout: Self.inFlightShutdownTimeout)
         try? group?.syncShutdownGracefully()
     }
 }

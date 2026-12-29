@@ -10,8 +10,8 @@ public extension ServerStub {
     /// Forwards matching requests to `targetBaseURL` and replays the upstream response as the stub's response.
     ///
     /// The forwarded request preserves the original method, headers (minus hop-by-hop), body, and the request URI
-    /// appended to `targetBaseURL`'s path. The handler blocks on the NIO event loop until the upstream responds
-    /// or `timeout` elapses.
+    /// appended to `targetBaseURL`'s path. The handler awaits the upstream off the NIO event loop, so other
+    /// requests are served meanwhile; it answers `504` if the upstream does not respond within `timeout`.
     convenience init(matchingRequest: @Sendable @escaping (HTTPRequest) -> Bool,
                      forwardingTo targetBaseURL: URL,
                      urlSession: URLSession = .shared,
@@ -106,7 +106,7 @@ public extension ServerStub {
     private static func makeForwardingHandler(targetBaseURL: URL,
                                               stripPathPrefix: String? = nil,
                                               urlSession: URLSession,
-                                              timeout: TimeInterval) -> @Sendable (HTTPRequest) -> Response? {
+                                              timeout: TimeInterval) -> @Sendable (HTTPRequest) async -> Response? {
         makeForwardingHandler(targetBaseURLFor: { _ in targetBaseURL },
                               stripPathPrefix: stripPathPrefix,
                               urlSession: urlSession,
@@ -116,7 +116,7 @@ public extension ServerStub {
     private static func makeForwardingHandler(targetBaseURLFor: @Sendable @escaping (HTTPRequest) -> URL?,
                                               stripPathPrefix: String? = nil,
                                               urlSession: URLSession,
-                                              timeout: TimeInterval) -> @Sendable (HTTPRequest) -> Response? {
+                                              timeout: TimeInterval) -> @Sendable (HTTPRequest) async -> Response? {
         return { request in
             guard let targetBaseURL = targetBaseURLFor(request) else { return nil }
             let effectiveURI = stripPathPrefix.map { stripPrefix($0, from: request.uri) } ?? request.uri
@@ -136,30 +136,22 @@ public extension ServerStub {
                 urlRequest.httpBody = bodyData
             }
 
-            let box = ForwardingResultBox()
-            let semaphore = DispatchSemaphore(value: 0)
-            let task = urlSession.dataTask(with: urlRequest) { data, response, error in
-                box.data = data
-                box.response = response
-                box.error = error
-                semaphore.signal()
-            }
-            task.resume()
-
-            let waitNanos = max(0, Int64(timeout * 1_000_000_000))
-            if semaphore.wait(timeout: .now() + .nanoseconds(Int(waitNanos))) == .timedOut {
-                task.cancel()
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await withTimeout(timeout) { [urlRequest] in
+                    try await urlSession.data(for: urlRequest)
+                }
+            } catch is ForwardingTimeoutError {
                 return .failure(statusCode: .gatewayTimeout,
                                 responseError: ResponseError(code: "ForwardingStub_Timeout",
                                                              message: "Upstream \(forwardURL) did not respond within \(timeout)s"))
-            }
-
-            if let error = box.error {
+            } catch {
                 return .failure(statusCode: .badGateway,
                                 responseError: ResponseError(code: "ForwardingStub_RequestError",
                                                              message: String(describing: error)))
             }
-            guard let httpResponse = box.response as? HTTPURLResponse else {
+            guard let httpResponse = response as? HTTPURLResponse else {
                 return .failure(statusCode: .badGateway,
                                 responseError: ResponseError(code: "ForwardingStub_NoResponse",
                                                              message: "No HTTPURLResponse from \(forwardURL)"))
@@ -181,7 +173,7 @@ public extension ServerStub {
                 headers[keyString] = valueString
             }
 
-            return .success(responseBody: box.data ?? Data(),
+            return .success(responseBody: data,
                             statusCode: HTTPResponseStatus(statusCode: httpResponse.statusCode),
                             contentType: contentType,
                             headers: headers)
@@ -189,10 +181,22 @@ public extension ServerStub {
     }
 }
 
-private final class ForwardingResultBox: @unchecked Sendable {
-    var data: Data?
-    var response: URLResponse?
-    var error: Error?
+private struct ForwardingTimeoutError: Error {}
+
+/// Runs `operation`, throwing `ForwardingTimeoutError` if it does not finish within `seconds`.
+/// The loser is cancelled, so a timed-out `URLSession` request is cancelled too.
+private func withTimeout<T: Sendable>(_ seconds: TimeInterval,
+                                      _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await operation() }
+        group.addTask {
+            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            throw ForwardingTimeoutError()
+        }
+        defer { group.cancelAll() }
+        guard let result = try await group.next() else { throw CancellationError() }
+        return result
+    }
 }
 
 private let hopByHopHeaders: Set<String> = [

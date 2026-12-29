@@ -11,7 +11,7 @@ public typealias HTTPResponseStatus = NIOHTTP1.HTTPResponseStatus
 public typealias HTTPMethod = NIOHTTP1.HTTPMethod
 public typealias HTTPVersion = NIOHTTP1.HTTPVersion
 
-public struct HTTPRequest {
+public struct HTTPRequest: Sendable {
     public let method: HTTPMethod
     public let baseURL: URL
     public let uri: String
@@ -28,6 +28,10 @@ public struct HTTPRequest {
         self.baseURL = baseURL
     }
 }
+
+// `Stream` is the only non-Sendable storage and the server never produces it — request bodies
+// are always collected into a single `ByteBuffer` by `HTTPRequestPartDecoder`.
+extension HTTPBody: @unchecked Sendable {}
 
 /// Taken out of https://github.com/vapor/http
 /// Represents an `HTTPMessage`'s body.
@@ -166,7 +170,7 @@ public struct HTTPBody: ExpressibleByStringLiteral {
     }
 
     /// An empty `HTTPBody`.
-    nonisolated(unsafe) public static let empty: HTTPBody = .init()
+    public static let empty: HTTPBody = .init()
 
     public var string: String? {
         switch self.storage {

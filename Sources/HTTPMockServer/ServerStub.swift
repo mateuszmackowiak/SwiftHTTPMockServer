@@ -68,10 +68,12 @@ open class ServerStub: @unchecked Sendable {
     }
     
     public var matchingRequest: @Sendable (HTTPRequest) -> Bool
-    public var handler: @Sendable (HTTPRequest) -> Response?
+    /// Produces the response for a matched request. May be `async` — it runs off the NIO event loop,
+    /// so awaiting (e.g. network calls, delays) does not block other requests.
+    public var handler: @Sendable (HTTPRequest) async -> Response?
     
     /// Return `nil` response if You don't want to handle the request. 
-    public init(matchingRequest: @Sendable @escaping (HTTPRequest) -> Bool, handler: @Sendable @escaping (HTTPRequest) -> Response?) {
+    public init(matchingRequest: @Sendable @escaping (HTTPRequest) -> Bool, handler: @Sendable @escaping (HTTPRequest) async -> Response?) {
         self.matchingRequest = matchingRequest
         self.handler = handler
     }
