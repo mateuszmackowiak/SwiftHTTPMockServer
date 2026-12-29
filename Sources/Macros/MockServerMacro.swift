@@ -20,6 +20,9 @@ public struct MockServerMacro: MemberMacro {
         let arguments = node.arguments?.as(LabeledExprListSyntax.self)
         let serverPropertyName = (arguments?.first(where: { $0.label?.text == "serverPropertyName" })?.expression.description.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\""))) ?? "_server"
 
+        let acceptsTLSConnections = arguments?.first { $0.label?.text == "acceptsTLSConnections" }?.expression.trimmedDescription
+        let tlsArgument = acceptsTLSConnections.map { "\n    acceptsTLSConnections: \($0)," } ?? ""
+
         var expansions: [ServerStubMemberMacro.StructuredExpansion] = []
         for member in declaration.memberBlock.members {
             if let funcDecl = member.decl.as(FunctionDeclSyntax.self) {
@@ -105,7 +108,7 @@ public struct MockServerMacro: MemberMacro {
 
         let serverDeclaration = DeclSyntax("""
             private lazy var \(raw: serverPropertyName) = MockServer(
-                stubs: \(combinedStubsExpr),
+                stubs: \(combinedStubsExpr),\(raw: tlsArgument)
                 unhandledBlock: { request in
                     \(raw: failureRecording)
                 }

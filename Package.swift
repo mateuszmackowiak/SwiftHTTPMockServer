@@ -12,7 +12,8 @@ let package = Package(
     ],
     products: [ .library(name: "HTTPMockServer", targets: ["HTTPMockServer"]) ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-nio", from: "2.59.0"),
+        .package(url: "https://github.com/apple/swift-nio", from: "2.106.1"),
+        .package(url: "https://github.com/apple/swift-nio-ssl", from: "2.39.1"),
         .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0-prerelease-2026-01-20")
     ],
     targets: [
@@ -31,7 +32,8 @@ let package = Package(
                 "HTTPMockServerMacros",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
-                .product(name: "NIOHTTP1", package: "swift-nio")
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl")
             ]),
         .testTarget(
             name: "HTTPMockServerTests",

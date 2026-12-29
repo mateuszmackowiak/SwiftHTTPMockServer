@@ -51,6 +51,23 @@ Without the macros:
 - Stubs are tried in declaration order and the first non-`nil` response wins, so declare the drop before a catch-all forwarding stub.
 
 
+## TLS
+
+Some SDKs open a TLS connection before their first request, even when the address is `http://`. The server answers TLS and plain HTTP on the same port by default. Set `acceptsTLSConnections` to `false` to turn TLS off.
+
+```swift
+@MockServer(acceptsTLSConnections: false)
+final class PlainHTTPTests {
+    @Stub(uri: "/some/path")
+    let ok = ServerStub.Response.success(responseBody: Data())
+}
+```
+
+Without the macros: `MockServer(stubs: [stub], acceptsTLSConnections: false)`.
+
+The certificate is self-signed and created in memory, so the client has to accept it.
+
+
 ## Unit Test
 ```swift
 struct SampleStruct: Encodable {

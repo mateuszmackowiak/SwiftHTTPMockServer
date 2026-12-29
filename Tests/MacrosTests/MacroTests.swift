@@ -59,6 +59,41 @@ struct MockServerMacroTests {
     }
 
     @Test
+    func testMockServerMacroWithTLSTurnedOffExpansion() {
+        assertMacroExpansion(
+            """
+            @MockServer(serverPropertyName: "mockServer", acceptsTLSConnections: false)
+            class MyTests {
+                @Stub
+                private lazy var stub = TestLocationServerStub()
+            }
+            """,
+            expandedSource: """
+            class MyTests {
+                private lazy var stub = TestLocationServerStub()
+
+                private lazy var mockServer = MockServer(
+                    stubs: [stub],
+                    acceptsTLSConnections: false,
+                    unhandledBlock: { request in
+                        Issue.record("Unhandled request \\(request)")
+                    }
+                )
+
+                init() throws {
+                    try mockServer.start()
+                }
+
+                deinit {
+                    try! mockServer.stop()
+                }
+            }
+            """,
+            macros: testMacros
+        )
+    }
+
+    @Test
     func testMockServerMacroForLazyVarExpansion() {
         assertMacroExpansion(
             """

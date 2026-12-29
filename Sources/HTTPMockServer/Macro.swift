@@ -4,7 +4,7 @@ public struct MacroName: ExpressibleByStringInterpolation {
 }
 
 @attached(member, names: arbitrary)
-public macro MockServer(serverPropertyName: MacroName? = nil) =
+public macro MockServer(serverPropertyName: MacroName? = nil, acceptsTLSConnections: Bool = true) =
 #externalMacro(module: "HTTPMockServerMacros", type: "MockServerMacro")
 
 @attached(peer)

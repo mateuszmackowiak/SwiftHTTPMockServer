@@ -43,6 +43,7 @@ public final class MockServer: @unchecked Sendable {
     public let host: String
     public private(set) var port: Int
     public var stubs: [ServerStub]
+    public let acceptsTLSConnections: Bool
     public let unhandledBlock: @Sendable (HTTPRequest) -> Void
     public var baseURL: URL {
         URL(string: "http://\(host):\(port)")!
@@ -59,22 +60,28 @@ public final class MockServer: @unchecked Sendable {
     public init(host: String = "127.0.0.1",
                 port: Int = .random(in: 6000...8000),
                 stubs: [ServerStub],
+                acceptsTLSConnections: Bool = true,
                 unhandledBlock: @Sendable @escaping (HTTPRequest) -> Void = { _ in }) {
         self.host = host
         self.port = port
         self.stubs = stubs
+        self.acceptsTLSConnections = acceptsTLSConnections
         self.unhandledBlock = unhandledBlock
     }
 
     private func makeBootstrap(group: MultiThreadedEventLoopGroup, inFlight: InFlightRequests) -> ServerBootstrap {
         let stubs = self.stubs + Self.configuration.basicStubs
+        let acceptsTLSConnections = self.acceptsTLSConnections
         let baseURL = baseURL
         let unhandledBlock = self.unhandledBlock
         return ServerBootstrap(group: group)
             .serverChannelOption(.backlog, value: 256)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
-                channel.pipeline.configureHTTPServerPipeline().flatMap {
+                let tlsHandlers = acceptsTLSConnections ? [TLSHandler(logger: { Self.configuration.logger })] : []
+                return channel.pipeline.addHandlers(tlsHandlers).flatMap {
+                    channel.pipeline.configureHTTPServerPipeline()
+                }.flatMap {
                     channel.pipeline.addHandlers([
                         HTTPRequestPartDecoder(baseURL: baseURL),
                         StubHandler(stubs: stubs,

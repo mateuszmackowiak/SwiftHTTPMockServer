@@ -1,5 +1,5 @@
 {
-  "originHash" : "b4916505208de232f36630d880ce6077b1926b5f7aa05c41885611264665de50",
+  "originHash" : "19231614568f683fb8cc918a9f4cef4de597f0e626375b1bb9a92cf32da0b1bf",
   "pins" : [
     {
       "identity" : "swift-atomics",
@@ -24,8 +24,17 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio.git",
       "state" : {
-        "revision" : "3eea09220e07d34ace722221cbda90306f48c86c",
-        "version" : "2.90.1"
+        "revision" : "ba59188d8fe2b3ae302e70d8836c62a0d50fc38d",
+        "version" : "2.106.1"
+      }
+    },
+    {
+      "identity" : "swift-nio-ssl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-nio-ssl",
+      "state" : {
+        "revision" : "9a4d939cb1e6870fcf16a0d447e243b0aaf9aa60",
+        "version" : "2.39.1"
       }
     },
     {
